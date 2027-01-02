@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
@@ -66,7 +68,8 @@ internal data class PanelChannelRow(
   val sourceId: Int?,
   val name: String,
   val location: String,
-  val function: Int
+  val function: Int,
+  val online: Boolean? = null
 ) {
   val category get() = PanelChannelCategory.from(function)
   val label get() = if (location.isBlank()) name else "$name ($location)"
@@ -85,6 +88,16 @@ internal fun panelFilterChannels(
       words.all { it in panelSearchKey(channel.label) }
   }.sortedWith(compareBy<PanelChannelRow>({ it.category.ordinal }, { panelSearchKey(it.name) },
     { panelSearchKey(it.location) }, { it.id }))
+}
+
+@Composable
+internal fun PanelOnlineStatus(online: Boolean?) {
+  if (online == null) return
+  val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+  Text(if (online) "Online" else "Offline", maxLines = 1,
+    style = MaterialTheme.typography.labelSmall,
+    color = if (online) (if (dark) Color(0xFF81E6A1) else Color(0xFF176B36))
+    else MaterialTheme.colorScheme.error)
 }
 
 /**
@@ -144,10 +157,12 @@ internal fun PanelChannelPickerDialog(
               else onSelect(channel.id)
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = toggle)
-              .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+              .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               if (multi) Checkbox(checked = channel.id in draft, onCheckedChange = { toggle() })
               Text(channel.label, modifier = Modifier.weight(1f), maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+              PanelOnlineStatus(channel.online)
               val granted = channel.id in grantedIds
               if (lanSwitches != null && onLanSwitch != null) {
                 val checked = lanSwitches[channel.id] == true

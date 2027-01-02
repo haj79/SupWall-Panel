@@ -328,7 +328,7 @@ private fun SupLanReadAccessContent(
     if (expanded) {
       val rows = remember(channels) { channels.map { channel ->
         PanelChannelRow(channel.entity.remoteId, channel.entity.channelEntity.deviceId,
-          channel.name, channel.location, channel.entity.function.value)
+          channel.name, channel.location, channel.entity.function.value, online = channel.entity.status.online)
       } }
       var grantedById by remember(target.accountKey, target.profileId, receiver.provisionedChannels, receiver.controlChannels) {
         mutableStateOf<Map<Int, Int>?>(null)

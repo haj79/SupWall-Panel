@@ -11,6 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,7 +113,7 @@ internal fun mergePanelFavoriteSelection(
 
 internal data class PanelFavoriteChannel(val entity: ChannelDataEntity, val name: String) {
   val row get() = PanelChannelRow(entity.remoteId, entity.channelEntity.deviceId, name,
-    entity.locationCaption, entity.function.value)
+    entity.locationCaption, entity.function.value, online = entity.status.online)
   val storageKey get() = panelFavoriteKey(entity.remoteId, entity.channelEntity.deviceId,
     entity.function.value, entity.channelEntity.type)
   val shading get() = entity.function.value in setOf(110, 910)
@@ -239,7 +246,8 @@ private fun PanelFavoritesForAccount(
     }
   }
   var picker by remember { mutableStateOf(false) }
-  var query by remember { mutableStateOf("") }
+  var query by remember(account) { mutableStateOf("") }
+  var searchOpen by remember(account) { mutableStateOf(false) }
   var category by remember { mutableStateOf<PanelChannelCategory?>(null) }
   val favorites = channels.filter { it.storageKey in selected }
   val scanRows = (if (picker) channels else favorites).map { it.row }
@@ -324,7 +332,16 @@ private fun PanelFavoritesForAccount(
   Card(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Ulubione", style = MaterialTheme.typography.titleLarge)
+        Text("Ulubione", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        if (favorites.isNotEmpty()) {
+          IconButton(onClick = {
+            searchOpen = !searchOpen
+            if (!searchOpen) query = ""
+          }) {
+            Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search,
+              contentDescription = if (searchOpen) "Zamknij wyszukiwanie" else "Szukaj w ulubionych")
+          }
+        }
         TextButton(enabled = loaded && channels.isNotEmpty(), onClick = { picker = true }) { Text("Wybierz kanały") }
       }
       if (editing) moveControls?.invoke()
@@ -332,8 +349,13 @@ private fun PanelFavoritesForAccount(
       else if (favorites.isEmpty()) Text(if (selected.isEmpty()) "Dodaj najczęściej używane kanały."
         else "Wybrane kanały nie są teraz dostępne.", style = MaterialTheme.typography.bodyMedium)
       if (favorites.isNotEmpty()) {
-        OutlinedTextField(query, { query = it }, singleLine = true,
-          label = { Text("Szukaj w ulubionych") }, modifier = Modifier.fillMaxWidth())
+        if (searchOpen) {
+          val focusRequester = remember { FocusRequester() }
+          OutlinedTextField(query, { query = it }, singleLine = true,
+            label = { Text("Szukaj w ulubionych") },
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester))
+          LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           categories.forEach { option ->
@@ -343,8 +365,8 @@ private fun PanelFavoritesForAccount(
           }
         }
         if (visible.isEmpty()) Text("Nie znaleziono kanałów")
-        visible.groupBy { it.category }.forEach { (group, rows) ->
-          Text(group.label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        // The category strip is the only category label; do not repeat it above each list.
+        visible.groupBy { it.category }.values.forEach { rows ->
           rows.forEach rowLoop@{ row ->
             val channel = favorites.firstOrNull { it.entity.remoteId == row.id } ?: return@rowLoop
             key(channel.storageKey) {
@@ -360,7 +382,10 @@ private fun PanelFavoritesForAccount(
                 !cloudOnline -> "Cloud offline"
                 else -> entry.cloudValue(channel)
               }
-              PanelFavoriteRow(channel, status, grant, row.sourceId?.let { it in supportedSources } == true,
+              val online = if (localRead) {
+                if (status.contains("% zamknięcia")) true else null
+              } else cloudOnline && channel.entity.status.online
+              PanelFavoriteRow(channel, status, online, grant, row.sourceId?.let { it in supportedSources } == true,
                 local, canStart, canStop, ownBusy, results[channel.storageKey],
                 onAction = { perform(channel, it, local) })
               HorizontalDivider()
@@ -374,7 +399,8 @@ private fun PanelFavoritesForAccount(
     // Preserve unavailable favorites while changing the currently visible channels.
     val availableKeys = channels.map { it.storageKey }.toSet()
     val ids = channels.filter { it.storageKey in selected }.map { it.entity.remoteId }.toSet()
-    PanelChannelPickerDialog("Wybierz ulubione kanały", channels.map { it.row }, grantedIds,
+    PanelChannelPickerDialog("Wybierz ulubione kanały",
+      channels.map { it.row.copy(online = cloudOnline && it.entity.status.online) }, grantedIds,
       onDismiss = { picker = false }, onSelect = {}, selectedIds = ids,
       hiddenLanIds = grants.filterValues { !it.enabled }.keys,
       onSave = { picked ->
@@ -388,7 +414,7 @@ private fun PanelFavoritesForAccount(
 
 @Composable
 private fun PanelFavoriteRow(
-  channel: PanelFavoriteChannel, status: String, grant: PanelFavoriteGrant?, sourceSupported: Boolean,
+  channel: PanelFavoriteChannel, status: String, online: Boolean?, grant: PanelFavoriteGrant?, sourceSupported: Boolean,
   local: Boolean, canStart: Boolean, canStop: Boolean, busy: Boolean, result: String?,
   onAction: (PanelFavoriteAction) -> Unit
 ) {
@@ -402,7 +428,10 @@ private fun PanelFavoriteRow(
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(row.label, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(if (busy) "Wysyłanie…" else status, style = MaterialTheme.typography.bodySmall)
+          if (busy) Text("Wysyłanie…", style = MaterialTheme.typography.bodySmall)
+          else if (status !in setOf("Online", "Offline", "Cloud offline"))
+            Text(status, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
+          PanelOnlineStatus(online)
           if (grant != null && grant.enabled && (granted || grant.supported || sourceSupported)) Text("SupLAN", style = MaterialTheme.typography.labelMedium,
             color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
           if (((channel.shading || channel.relay || channel.light) && !local) ||
